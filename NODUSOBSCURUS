@@ -1,0 +1,104 @@
+#!/data/data/com.termux/files/usr/bin/bash
+
+clear
+echo "[+] NODUS OBSCURUS INSTALLER"
+sleep 1
+
+# -----------------------------
+# SYSTEM PREP
+# -----------------------------
+pkg update -y
+pkg upgrade -y
+
+pkg install -y python git openssl ncurses-utils coreutils
+
+pip install --upgrade pip
+pip install rich asyncio
+
+# -----------------------------
+# CREATE INSTALL DIRECTORY
+# -----------------------------
+INSTALL_DIR=$HOME/.nodus_obscurus
+BIN_DIR=$PREFIX/bin
+
+mkdir -p $INSTALL_DIR
+
+# -----------------------------
+# CREATE MAIN APPLICATION
+# -----------------------------
+cat > $INSTALL_DIR/nodus.py << 'EOF'
+#!/data/data/com.termux/files/usr/bin/env python3
+import asyncio, ssl, os, time
+from rich.console import Console
+from rich.panel import Panel
+from rich.text import Text
+
+console = Console()
+PORT = int(os.environ.get("NODUS_PORT", 7666))
+CERT = "cert.pem"
+KEY = "key.pem"
+
+def generate_cert():
+    if not os.path.exists(CERT):
+        os.system(f"openssl req -x509 -newkey rsa:2048 -keyout {KEY} -out {CERT} -days 365 -nodes -subj /CN=NODUS")
+
+async def handle(reader, writer):
+    addr = writer.get_extra_info('peername')
+    writer.write(b"Connected to NODUS\n")
+    await writer.drain()
+
+    while True:
+        data = await reader.readline()
+        if not data:
+            break
+        writer.write(data)
+        await writer.drain()
+
+    writer.close()
+
+async def main():
+    generate_cert()
+    sslctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    sslctx.load_cert_chain(certfile=CERT, keyfile=KEY)
+
+    server = await asyncio.start_server(handle, "0.0.0.0", PORT, ssl=sslctx)
+
+    console.print(Panel(Text(f"NODUS running on port {PORT}", justify="center")))
+    async with server:
+        await server.serve_forever()
+
+asyncio.run(main())
+EOF
+
+chmod +x $INSTALL_DIR/nodus.py
+
+# -----------------------------
+# CREATE GLOBAL COMMANDS
+# -----------------------------
+cat > $BIN_DIR/Start-NODUS << 'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+cd $HOME/.nodus_obscurus
+export NODUS_PORT=${1:-7666}
+python3 nodus.py
+EOF
+
+cat > $BIN_DIR/Stop-NODUS << 'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+pkill -f nodus.py
+EOF
+
+chmod +x $BIN_DIR/Start-NODUS
+chmod +x $BIN_DIR/Stop-NODUS
+
+# -----------------------------
+# FINISH
+# -----------------------------
+echo ""
+echo "[+] INSTALL COMPLETE"
+echo ""
+echo "Run system with:"
+echo "Start-NODUS"
+echo ""
+echo "Custom port example:"
+echo "Start-NODUS 9001"
+echo ""
